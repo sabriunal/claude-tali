@@ -11,6 +11,8 @@ Unofficial GTK 4 port, with a new application ID
 - Use libgnome-games-support 3, bundled as a subproject
 - Window size is saved through GSettings bindings
 - New scalable application icon
+- Help starts Yelp from inside the Flatpak, where the manual is installed,
+  so it also opens on other desktops than GNOME
 
 Tali 40.9
 =========

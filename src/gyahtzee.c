@@ -742,10 +742,26 @@ update_undo_sensitivity (void)
 static void
 help_cb (GSimpleAction * action, GVariant * parameter, gpointer data)
 {
-  GtkUriLauncher *launcher = gtk_uri_launcher_new ("help:claude-tali");
+  /* The help: URI is handled by the desktop, out of the Flatpak sandbox: other desktops than GNOME
+   * (KDE for example) do not open it, and even Yelp cannot see the help installed in the sandbox.
+   * The GNOME runtime ships Yelp, so start it from inside, where the help is installed. */
+  g_autofree gchar *yelp = g_find_program_in_path ("yelp");
+  GSubprocess *subprocess;
+  GError *error = NULL;
 
-  gtk_uri_launcher_launch (launcher, GTK_WINDOW (window), NULL, NULL, NULL);
-  g_object_unref (launcher);
+  if (yelp == NULL) {
+    g_warning ("Failed to show help: Yelp is not installed");
+    return;
+  }
+
+  const gchar *argv[] = { yelp, "help:claude-tali", NULL };
+  subprocess = g_subprocess_newv (argv, G_SUBPROCESS_FLAGS_NONE, &error);
+  if (subprocess == NULL) {
+    g_warning ("Failed to show help: %s", error->message);
+    g_error_free (error);
+    return;
+  }
+  g_object_unref (subprocess);
 }
 
 static const GActionEntry app_entries[] = {
