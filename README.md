@@ -4,7 +4,7 @@
 
 > This is 100% (Claude Code) port of GNOME Tali. Not intended to be published on any software store. 
 
-![Screenshot](https://raw.githubusercontent.com/sabriunal/claude-tali/59c191dbb95bcf46633d52a1959859c9ada511bf/data/screenshot.png)
+![Screenshot](https://raw.githubusercontent.com/sabriunal/claude-tali/ee5d935d831c16e706f75d5a261dd8204736ee06/data/screenshot.png)
 
 ---
 
