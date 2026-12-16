@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/sabriunal/claude-tali">
+    <file preprocess="xml-stripblanks" alias="ui/menus.ui">menus.ui</file>
+    <file preprocess="xml-stripblanks">shortcuts-dialog.ui</file>
+    <file>style.css</file>
+    <file preprocess="xml-stripblanks">dice/gnome-dice-1.svg</file>
+    <file preprocess="xml-stripblanks">dice/gnome-dice-2.svg</file>
+    <file preprocess="xml-stripblanks">dice/gnome-dice-3.svg</file>
+    <file preprocess="xml-stripblanks">dice/gnome-dice-4.svg</file>
+    <file preprocess="xml-stripblanks">dice/gnome-dice-5.svg</file>
+    <file preprocess="xml-stripblanks">dice/gnome-dice-6.svg</file>
+    <file preprocess="xml-stripblanks">dice/gnome-dice-none.svg</file>
+    <file preprocess="xml-stripblanks">dice/kismet-none.svg</file>
+    <file preprocess="xml-stripblanks">dice/kismet1.svg</file>
+    <file preprocess="xml-stripblanks">dice/kismet2.svg</file>
+    <file preprocess="xml-stripblanks">dice/kismet3.svg</file>
+    <file preprocess="xml-stripblanks">dice/kismet4.svg</file>
+    <file preprocess="xml-stripblanks">dice/kismet5.svg</file>
+    <file preprocess="xml-stripblanks">dice/kismet6.svg</file>
+    <file preprocess="xml-stripblanks" alias="icons/scalable/apps/io.github.sabriunal.claude-tali.svg">icons/io.github.sabriunal.claude-tali.svg</file>
+  </gresource>
+</gresources>

@@ -1,3 +1,17 @@
+49.0 - December 16, 2026
+========================
+
+Unofficial GTK 4 port, with a new application ID
+(io.github.sabriunal.claude-tali).
+
+- Port to GTK 4 and libadwaita: header bar with the game status as
+  subtitle, preferences, About, Shortcuts and alert dialogs
+- New score sheet built with a list: click a row to score it
+- Dice are loaded from GResource and rendered at twice their size
+- Use libgnome-games-support 3, bundled as a subproject
+- Window size is saved through GSettings bindings
+- New scalable application icon
+
 Tali 40.9
 =========
 * Translation updates

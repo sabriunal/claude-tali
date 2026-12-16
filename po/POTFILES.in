@@ -1,10 +1,10 @@
 # List of source files containing translatable strings.
 # Please keep this file in alphabetical order.
-data/help-overlay.ui
-data/org.gnome.Tali.desktop.in
-data/org.gnome.Tali.gschema.xml
-data/org.gnome.Tali.metainfo.xml.in
-data/tali-menus.ui
+data/io.github.sabriunal.claude-tali.desktop.in
+data/io.github.sabriunal.claude-tali.gschema.xml
+data/io.github.sabriunal.claude-tali.metainfo.xml.in
+data/menus.ui
+data/shortcuts-dialog.ui
 src/clist.c
 src/gyahtzee.c
 src/setup.c

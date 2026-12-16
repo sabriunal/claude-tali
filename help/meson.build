@@ -1,4 +1,4 @@
-gnome.yelp ('tali',
+gnome.yelp (meson.project_name(),
             sources: [ 'index.docbook',
                        'legal.xml' ],
             media: [ 'figures/mainwindow.png',

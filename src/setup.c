@@ -27,28 +27,30 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#include <gtk/gtk.h>
+#include <string.h>
+
+#include <glib/gi18n.h>
+#include <adwaita.h>
 
 #include "yahtzee.h"
 #include "gyahtzee.h"
-#include "games-frame.h"
 
-static gint setupdialog_destroy (GtkWidget * widget, gint mode);
 static GtkWidget *setupdialog = NULL;
 static GtkWidget *HumanSpinner, *ComputerSpinner;
+static GtkWidget *DelaySwitch;
+static GtkWidget *SkillCombo;
+static GtkWidget *GameTypeCombo;
 static GtkWidget *PlayerNames[MAX_NUMBER_OF_PLAYERS];
-static GtkAdjustment *HumanAdj, *ComputerAdj;
 
 static int OriginalNumberOfComputers = -1;
 static int OriginalNumberOfHumans = -1;
 static GameType NewGameType  = GAME_YAHTZEE;
 
-static int tmpDoDelay = -1, tmpDisplayComputerThoughts;
-static int skill_level;
 extern int NUM_TRIALS;
 
 extern GSettings *settings;
 extern GtkWidget *window;
+
 typedef struct game_type_table_t {
     GameType type;
     const gchar *name;
@@ -110,50 +112,44 @@ void set_new_game_type (GameType type)
 static void
 WarnNumPlayersChanged (void)
 {
-  GtkWidget *mb;
+  AdwDialog *dialog;
 
-  mb = gtk_message_dialog_new (GTK_WINDOW (window), GTK_DIALOG_DESTROY_WITH_PARENT,
-			       GTK_MESSAGE_INFO,
-			       GTK_BUTTONS_OK,
-			       _("Preferences will be updated"
-				 " in the next game."));
-  gtk_window_set_position (GTK_WINDOW (mb), GTK_WIN_POS_MOUSE);
-  gtk_dialog_run (GTK_DIALOG (mb));
-  gtk_widget_destroy (mb);
+  dialog = adw_alert_dialog_new (_("Preferences will be updated"
+                                   " in the next game."), NULL);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "ok", _("_OK"));
+  adw_dialog_present (dialog, window);
 }
 
-
 static void
-do_setup (GtkWidget * widget, gpointer data)
+do_setup (AdwDialog * dialog, gpointer data)
 {
   const gchar  *type_name = NULL;
   int i;
+  guint skill_level;
   char **player_names;
   gsize n_player_names;
 
-  NumberOfComputers =
-    gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (ComputerSpinner));
-  NumberOfHumans =
-    gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (HumanSpinner));
-    
-  if (tmpDoDelay == -1)
-    tmpDoDelay = DoDelay;
-  else
-    DoDelay = tmpDoDelay;
+  NumberOfComputers = (int) adw_spin_row_get_value (ADW_SPIN_ROW (ComputerSpinner));
+  NumberOfHumans = (int) adw_spin_row_get_value (ADW_SPIN_ROW (HumanSpinner));
+  DoDelay = adw_switch_row_get_active (ADW_SWITCH_ROW (DelaySwitch));
 
-  DisplayComputerThoughts = tmpDisplayComputerThoughts;
+  skill_level = adw_combo_row_get_selected (ADW_COMBO_ROW (SkillCombo));
+  if (skill_level < SKILL_LEVEL_TABLE_SIZE)
+    NUM_TRIALS = skill_level_table[skill_level].trials;
+
+  NewGameType = adw_combo_row_get_selected (ADW_COMBO_ROW (GameTypeCombo));
 
   for (i = 0; i < MAX_NUMBER_OF_PLAYERS; i++) {
     if (players[i].name != _(DefaultPlayerNames[i]))
       g_free (players[i].name);
     players[i].name =
-      g_strdup (gtk_entry_get_text (GTK_ENTRY (PlayerNames[i])));
+      g_strdup (gtk_editable_get_text (GTK_EDITABLE (PlayerNames[i])));
 
     if (i < NumberOfPlayers)
       score_list_set_column_title (ScoreList, i + 1, players[i].name);
   }
 
-  setupdialog_destroy (setupdialog, 1);
+  setupdialog = NULL;
 
   n_player_names = MAX_NUMBER_OF_PLAYERS;
   player_names = g_newa (char *, n_player_names + 1);
@@ -178,211 +174,129 @@ do_setup (GtkWidget * widget, gpointer data)
   g_settings_set_int (settings, "monte-carlo-trials", NUM_TRIALS);
 
   if (((NumberOfComputers != OriginalNumberOfComputers)
-       || (NumberOfHumans != OriginalNumberOfHumans) 
+       || (NumberOfHumans != OriginalNumberOfHumans)
        || (NewGameType != game_type))
       && !GameIsOver ())
     WarnNumPlayersChanged ();
 }
 
-static gint
-setupdialog_destroy (GtkWidget * widget, gint mode)
-{
-  if (mode == 1) {
-    gtk_widget_destroy (setupdialog);
-  }
-  setupdialog = NULL;
-
-  return FALSE;
-}
-
-
-static gint
-set_as_int (GtkWidget * widget, gpointer * data)
-{
-  *((int *) data) = gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (widget));
-
-  return FALSE;
-}
-
-static gint
-MaxPlayersCheck (GtkWidget * widget, gpointer * data)
+/* Keeps the total number of players at or below the maximum */
+static void
+MaxPlayersCheck (GObject * object, GParamSpec * pspec, gpointer data)
 {
   int numc, numh;
 
-  numc = gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (ComputerSpinner));
-  numh = gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (HumanSpinner));
+  numc = (int) adw_spin_row_get_value (ADW_SPIN_ROW (ComputerSpinner));
+  numh = (int) adw_spin_row_get_value (ADW_SPIN_ROW (HumanSpinner));
 
   if ((numc + numh) > MAX_NUMBER_OF_PLAYERS) {
-    if (GTK_ADJUSTMENT (data) == GTK_ADJUSTMENT (HumanAdj)) {
-      gtk_adjustment_set_value (GTK_ADJUSTMENT (ComputerAdj),
-				(gfloat) (numc - 1));
-    } else {
-      gtk_adjustment_set_value (GTK_ADJUSTMENT (HumanAdj),
-				(gfloat) (numh - 1));
-    }
-
+    if (object == G_OBJECT (HumanSpinner))
+      adw_spin_row_set_value (ADW_SPIN_ROW (ComputerSpinner), MAX_NUMBER_OF_PLAYERS - numh);
+    else
+      adw_spin_row_set_value (ADW_SPIN_ROW (HumanSpinner), MAX_NUMBER_OF_PLAYERS - numc);
   }
-
-  return FALSE;
-}
-
-static gint
-SetGameType (GtkWidget *widget, gpointer *data)
-{
-    NewGameType = gtk_combo_box_get_active (GTK_COMBO_BOX (widget));
-    return FALSE;
-}
-
-static gint
-SetSkillLevel (GtkWidget *widget, gpointer *data)
-{
-    skill_level = gtk_combo_box_get_active (GTK_COMBO_BOX (widget));
-    if (skill_level >= 0 && skill_level < SKILL_LEVEL_TABLE_SIZE) {
-        NUM_TRIALS = skill_level_table[skill_level].trials;
-    }
-    return FALSE;
 }
 
 void
 setup_game (void)
 {
-  GtkWidget *box, *box2, *label, *button, *frame;
-  GtkWidget *grid;
-  GtkWidget *combo;
-  gchar *ts;
+  AdwPreferencesPage *page;
+  AdwPreferencesGroup *group;
+  GtkStringList *list;
+  int skill_level;
   int i;
 
   if (setupdialog) {
-    gtk_window_present (GTK_WINDOW (setupdialog));
+    adw_dialog_present (ADW_DIALOG (setupdialog), window);
     return;
   }
 
-  setupdialog = gtk_dialog_new_with_buttons (_("Preferences"),
-                                             GTK_WINDOW (window),
-                                             GTK_DIALOG_USE_HEADER_BAR,
-                                             NULL,
-                                             NULL);
-  gtk_box_set_spacing (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (setupdialog))), 2);
-  gtk_window_set_resizable (GTK_WINDOW (setupdialog), FALSE);
-  g_signal_connect (G_OBJECT (setupdialog), "delete_event",
-		    G_CALLBACK (setupdialog_destroy), NULL);
-  g_signal_connect (G_OBJECT (setupdialog), "response",
-		    G_CALLBACK (do_setup), NULL);
+  setupdialog = GTK_WIDGET (adw_preferences_dialog_new ());
+  adw_dialog_set_title (ADW_DIALOG (setupdialog), _("Preferences"));
+  adw_preferences_dialog_set_search_enabled (ADW_PREFERENCES_DIALOG (setupdialog), FALSE);
+  g_signal_connect (setupdialog, "closed", G_CALLBACK (do_setup), NULL);
 
-  grid = gtk_grid_new ();
-  gtk_container_set_border_width (GTK_CONTAINER (grid), 5);
-  gtk_grid_set_row_spacing (GTK_GRID (grid), 18);
-  gtk_grid_set_column_spacing (GTK_GRID (grid), 18);
+  page = ADW_PREFERENCES_PAGE (adw_preferences_page_new ());
+  adw_preferences_dialog_add (ADW_PREFERENCES_DIALOG (setupdialog), page);
 
-  gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (setupdialog))), 
-                      grid, FALSE, FALSE, 0);
+  /*--- Human players ---*/
+  group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
+  adw_preferences_group_set_title (group, _("Human Players"));
+  adw_preferences_page_add (page, group);
 
-  frame = games_frame_new (_("Human Players"));
-  gtk_grid_attach (GTK_GRID (grid), frame, 0, 0, 1, 1);
-
-  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
-  gtk_container_add (GTK_CONTAINER (frame), box);
-
-	/*--- Spinner (number of humans) ---*/
   OriginalNumberOfHumans = NumberOfHumans;
-  box2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
-  gtk_box_pack_start (GTK_BOX (box), box2, FALSE, FALSE, 0);
-  label = gtk_label_new_with_mnemonic (_("_Number of players:"));
+  HumanSpinner = adw_spin_row_new_with_range (1, MAX_NUMBER_OF_PLAYERS, 1);
+  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (HumanSpinner), _("_Number of players"));
+  adw_preferences_row_set_use_underline (ADW_PREFERENCES_ROW (HumanSpinner), TRUE);
+  adw_spin_row_set_value (ADW_SPIN_ROW (HumanSpinner), NumberOfHumans);
+  g_signal_connect (HumanSpinner, "notify::value", G_CALLBACK (MaxPlayersCheck), NULL);
+  adw_preferences_group_add (group, HumanSpinner);
 
-  gtk_box_pack_start (GTK_BOX (box2), label, FALSE, FALSE, 0);
-  HumanAdj = gtk_adjustment_new ((gfloat) NumberOfHumans, 1.0,
-				 6.0, 1.0, 6.0, 0.0);
-  HumanSpinner = gtk_spin_button_new (GTK_ADJUSTMENT (HumanAdj), 10, 0);
-  gtk_label_set_mnemonic_widget (GTK_LABEL (label), HumanSpinner);
+  /*--- Computer opponents ---*/
+  group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
+  adw_preferences_group_set_title (group, _("Computer Opponents"));
+  adw_preferences_page_add (page, group);
 
-  g_signal_connect (G_OBJECT (HumanAdj), "value_changed",
-		    G_CALLBACK (MaxPlayersCheck), HumanAdj);
-
-  gtk_box_pack_start (GTK_BOX (box2), HumanSpinner, TRUE, TRUE, 0);
-
-
-  frame = games_frame_new (_("Computer Opponents"));
-  gtk_grid_attach (GTK_GRID (grid), frame, 0, 1, 1, 1);
-
-  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
-  gtk_container_add (GTK_CONTAINER (frame), box);
-
-	/*--- Button ---*/
-  button = gtk_check_button_new_with_mnemonic (_("_Delay between rolls"));
-  gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
-  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (button), DoDelay);
-  g_signal_connect (G_OBJECT (button), "clicked",
-		    G_CALLBACK (set_as_int), &tmpDoDelay);
-
-	/*--- Spinner (number of computers) ---*/
   OriginalNumberOfComputers = NumberOfComputers;
-  box2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
-  gtk_box_pack_start (GTK_BOX (box), box2, FALSE, FALSE, 0);
-  label = gtk_label_new_with_mnemonic (_("N_umber of opponents:"));
-  gtk_box_pack_start (GTK_BOX (box2), label, FALSE, FALSE, 0);
+  ComputerSpinner = adw_spin_row_new_with_range (0, MAX_NUMBER_OF_PLAYERS - 1, 1);
+  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (ComputerSpinner), _("N_umber of opponents"));
+  adw_preferences_row_set_use_underline (ADW_PREFERENCES_ROW (ComputerSpinner), TRUE);
+  adw_spin_row_set_value (ADW_SPIN_ROW (ComputerSpinner), NumberOfComputers);
+  g_signal_connect (ComputerSpinner, "notify::value", G_CALLBACK (MaxPlayersCheck), NULL);
+  adw_preferences_group_add (group, ComputerSpinner);
 
-  ComputerAdj = gtk_adjustment_new ((gfloat) NumberOfComputers,
-				    0.0, 5.0, 1.0, 5.0, 0.0);
-  ComputerSpinner = gtk_spin_button_new (GTK_ADJUSTMENT (ComputerAdj), 10, 0);
-  gtk_label_set_mnemonic_widget (GTK_LABEL (label), ComputerSpinner);
-
-  g_signal_connect (G_OBJECT (ComputerAdj), "value_changed",
-		    G_CALLBACK (MaxPlayersCheck), ComputerAdj);
-  gtk_box_pack_start (GTK_BOX (box2), ComputerSpinner, TRUE, TRUE, 0);
-
-  box2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
-  gtk_box_pack_start (GTK_BOX (box), box2, FALSE, FALSE, 0);
-  label = gtk_label_new_with_mnemonic (_("_Difficulty:"));
-  gtk_box_pack_start (GTK_BOX (box2), label, FALSE, FALSE, 0);
-  combo = gtk_combo_box_text_new ();
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), C_("difficulty", "Easy"));
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), C_("difficulty", "Medium"));
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), C_("difficulty", "Hard"));
+  list = gtk_string_list_new (NULL);
+  gtk_string_list_append (list, C_("difficulty", "Easy"));
+  gtk_string_list_append (list, C_("difficulty", "Medium"));
+  gtk_string_list_append (list, C_("difficulty", "Hard"));
+  SkillCombo = adw_combo_row_new ();
+  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (SkillCombo), _("_Difficulty"));
+  adw_preferences_row_set_use_underline (ADW_PREFERENCES_ROW (SkillCombo), TRUE);
+  adw_combo_row_set_model (ADW_COMBO_ROW (SkillCombo), G_LIST_MODEL (list));
+  g_object_unref (list);
   skill_level = 0;
   while (NUM_TRIALS > skill_level_table[skill_level].trials &&
          skill_level < (SKILL_LEVEL_TABLE_SIZE - 1)) skill_level++;
-  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), skill_level);
-  g_signal_connect (G_OBJECT (combo), "changed", G_CALLBACK (SetSkillLevel),
-                    combo);
-  gtk_box_pack_start (GTK_BOX (box2), combo, FALSE, FALSE, 0);
+  adw_combo_row_set_selected (ADW_COMBO_ROW (SkillCombo), skill_level);
+  adw_preferences_group_add (group, SkillCombo);
 
-    /*--- Combo (yahtzee or kismet style ----*/
+  DelaySwitch = adw_switch_row_new ();
+  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (DelaySwitch), _("_Delay between rolls"));
+  adw_preferences_row_set_use_underline (ADW_PREFERENCES_ROW (DelaySwitch), TRUE);
+  adw_switch_row_set_active (ADW_SWITCH_ROW (DelaySwitch), DoDelay);
+  adw_preferences_group_add (group, DelaySwitch);
 
-  frame = games_frame_new (_("Game Type"));
-  gtk_grid_attach (GTK_GRID (grid), frame, 0, 2, 1, 1);
-  combo = gtk_combo_box_text_new ();
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), C_("game type", "Regular"));
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), C_("game type", "Colors"));
-  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), game_type);
+  /*--- Game type (yahtzee or kismet style) ---*/
+  group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
+  adw_preferences_page_add (page, group);
+
+  list = gtk_string_list_new (NULL);
+  gtk_string_list_append (list, C_("game type", "Regular"));
+  gtk_string_list_append (list, C_("game type", "Colors"));
+  GameTypeCombo = adw_combo_row_new ();
+  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (GameTypeCombo), _("Game Type"));
+  adw_combo_row_set_model (ADW_COMBO_ROW (GameTypeCombo), G_LIST_MODEL (list));
+  g_object_unref (list);
   NewGameType = game_type;
-  g_signal_connect (G_OBJECT (combo), "changed", G_CALLBACK (SetGameType),
-                    combo);
-  gtk_container_add (GTK_CONTAINER (frame), combo);
+  adw_combo_row_set_selected (ADW_COMBO_ROW (GameTypeCombo), game_type);
+  adw_preferences_group_add (group, GameTypeCombo);
 
-	/*--- PLAYER NAMES FRAME ----*/
-  frame = games_frame_new (_("Player Names"));
-  gtk_grid_attach (GTK_GRID (grid), frame, 1, 0, 1, 3);
-
-  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
-  gtk_container_add (GTK_CONTAINER (frame), box);
+  /*--- Player names ---*/
+  group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
+  adw_preferences_group_set_title (group, _("Player Names"));
+  adw_preferences_page_add (page, group);
 
   for (i = 0; i < MAX_NUMBER_OF_PLAYERS; i++) {
-    box2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+    gchar *title;
 
-    gtk_box_pack_start (GTK_BOX (box), box2, FALSE, FALSE, 0);
-    ts = g_strdup_printf ("_%1d:", i + 1);
-    label = gtk_label_new_with_mnemonic (ts);
-    g_free (ts);
-    gtk_box_pack_start (GTK_BOX (box2), label, FALSE, FALSE, 0);
-
-    PlayerNames[i] = gtk_entry_new ();
-    gtk_label_set_mnemonic_widget (GTK_LABEL (label), PlayerNames[i]);
-    ts = g_strdup_printf ("PlayerName%1d", i + 1);
-    gtk_widget_set_name (PlayerNames[i], ts);
-    g_free (ts);
-    gtk_entry_set_text (GTK_ENTRY (PlayerNames[i]), players[i].name);
-    gtk_box_pack_start (GTK_BOX (box2), PlayerNames[i], FALSE, FALSE, 0);
+    PlayerNames[i] = adw_entry_row_new ();
+    /* Translators: title of the entry for the name of a player in the preferences; %d is the number of the player */
+    title = g_strdup_printf (_("Player %d"), i + 1);
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (PlayerNames[i]), title);
+    g_free (title);
+    gtk_editable_set_text (GTK_EDITABLE (PlayerNames[i]), players[i].name);
+    adw_preferences_group_add (group, PlayerNames[i]);
   }
 
-  gtk_widget_show_all (setupdialog);
+  adw_dialog_present (ADW_DIALOG (setupdialog), window);
 }

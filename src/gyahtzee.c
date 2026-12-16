@@ -40,17 +40,17 @@
 #include <locale.h>
 
 #include <glib/gi18n.h>
-#include <gtk/gtk.h>
-#include <gdk/gdkkeysyms.h>
+#include <adwaita.h>
 #include <libgnome-games-support.h>
 
 #include "yahtzee.h"
 #include "gyahtzee.h"
 
 #define DELAY_MS 600
+#define DIE_SIZE 60
 
 static char *appName = N_("Tali");
-static GtkApplication *application;
+static AdwApplication *application;
 static guint last_timeout = 0;
 static gboolean ready_to_advance_player;
 
@@ -77,15 +77,16 @@ static char *kdicefiles[NUMBER_OF_PIXMAPS] = { "kismet1.svg",
   "kismet-none.svg"
 };
 
-static GtkWidget *dicePixmaps[NUMBER_OF_DICE][NUMBER_OF_PIXMAPS][GAME_TYPES];
+static GdkTexture *diceTextures[NUMBER_OF_PIXMAPS][GAME_TYPES];
+static GtkWidget *diceImages[NUMBER_OF_DICE];
 
 GSettings *settings;
 GtkWidget *window;
 GtkWidget *ScoreList;
-static GtkToolItem *diceBox[NUMBER_OF_DICE];
+static GtkWidget *diceBox[NUMBER_OF_DICE];
 static GtkWidget *rollLabel;
 static GtkWidget *mbutton;
-static GtkWidget *hbar;
+static GtkWidget *window_title;
 static GAction *scores_action;
 static GAction *undo_action;
 static gchar *game_type_string = NULL;
@@ -145,7 +146,7 @@ create_category_from_key (const gchar *key,
 
 GamesScoresContext *highscores;
 
-static void modify_dice (GtkToolButton * widget, gpointer data);
+static void modify_dice (GtkToggleButton * button, gpointer data);
 static void UpdateRollLabel (void);
 
 static void
@@ -156,7 +157,7 @@ update_roll_button_sensitivity (void)
 
   for (i = 0; i < NUMBER_OF_DICE; i++)
     state |=
-      gtk_toggle_tool_button_get_active (GTK_TOGGLE_TOOL_BUTTON (diceBox[i]));
+      gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (diceBox[i]));
 
   if (!state) {
     gtk_button_set_label (GTK_BUTTON (mbutton), _("Roll all!"));
@@ -435,7 +436,7 @@ ShowPlayer (int num, int field)
 static void
 quit_cb (GSimpleAction * action, GVariant * parameter, gpointer data)
 {
-  gtk_widget_destroy (window);
+  gtk_window_destroy (GTK_WINDOW (window));
 }
 
 static void
@@ -445,21 +446,30 @@ preferences_cb (GSimpleAction * action, GVariant * parameter, gpointer data)
 }
 
 /* This handles the keys 1..5 for the dice. */
-static gint
-key_press (GtkWidget * widget, GdkEventKey * event, gpointer data)
+static gboolean
+key_press (GtkEventControllerKey * controller, guint keyval, guint keycode,
+           GdkModifierType state, gpointer data)
 {
   gint offset;
 
-  offset = event->keyval - GDK_KEY_1;
+  if (adw_application_window_get_visible_dialog (ADW_APPLICATION_WINDOW (window)) != NULL)
+    return FALSE;
+  if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK))
+    return FALSE;
+
+  if (keyval >= GDK_KEY_KP_1 && keyval <= GDK_KEY_KP_9)
+    offset = keyval - GDK_KEY_KP_1;
+  else
+    offset = keyval - GDK_KEY_1;
 
   if ((offset < 0) || (offset >= NUMBER_OF_DICE)) {
     return FALSE;
   }
 
-  gtk_toggle_tool_button_set_active (GTK_TOGGLE_TOOL_BUTTON (diceBox[offset]),
-				     !DiceValues[offset].sel);
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (diceBox[offset]),
+				!DiceValues[offset].sel);
 
-  return FALSE;
+  return TRUE;
 }
 
 static void
@@ -503,27 +513,26 @@ UpdateRollLabel (void)
 }
 
 static void
-UpdateDiePixmap (int n, int prev_game_type)
+UpdateDiePixmap (int n)
 {
-  static int last_val[NUMBER_OF_DICE] = { 0 };
-
-  gtk_widget_hide (dicePixmaps[n][last_val[n]][prev_game_type]);
-
-  last_val[n] = DiceValues[n].sel ? DIE_SELECTED_PIXMAP :
+  int pixmap = DiceValues[n].sel ? DIE_SELECTED_PIXMAP :
     DiceValues[n].val - 1;
-  gtk_widget_show (dicePixmaps[n][last_val[n]][game_type]);
+
+  if (pixmap < 0 || pixmap >= NUMBER_OF_PIXMAPS)
+    pixmap = DIE_SELECTED_PIXMAP;
+
+  gtk_image_set_from_paintable (GTK_IMAGE (diceImages[n]),
+                                GDK_PAINTABLE (diceTextures[pixmap][game_type]));
 }
 
 void
 UpdateAllDicePixmaps (void)
 {
   int i;
-  static int prev_game_type = 0;
 
   for (i = 0; test_computer_play == 0 && i < NUMBER_OF_DICE; i++) {
-    UpdateDiePixmap (i, prev_game_type);
+    UpdateDiePixmap (i);
   }
-  prev_game_type = game_type;
 }
 
 void
@@ -533,31 +542,29 @@ DeselectAllDice (void)
 
   if (test_computer_play > 0) return;
   for (i = 0; i < NUMBER_OF_DICE; i++)
-    gtk_toggle_tool_button_set_active (GTK_TOGGLE_TOOL_BUTTON (diceBox[i]),
-				       FALSE);
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (diceBox[i]), FALSE);
 }
 
 /* Callback on dice press */
 static void
-modify_dice (GtkToolButton * widget, gpointer data)
+modify_dice (GtkToggleButton * button, gpointer data)
 {
   DiceInfo *tmp = (DiceInfo *) data;
-  GtkToggleToolButton *button = GTK_TOGGLE_TOOL_BUTTON (widget);
 
   /* Don't modify dice if player is marked finished or computer is playing */
   if (players[CurrentPlayer].finished || players[CurrentPlayer].comp) {
-    if (gtk_toggle_tool_button_get_active (button))
-      gtk_toggle_tool_button_set_active (button, FALSE);
+    if (gtk_toggle_button_get_active (button))
+      gtk_toggle_button_set_active (button, FALSE);
     return;
   }
 
   if (NumberOfRolls >= NUM_ROLLS) {
     say (_("You are only allowed three rolls. Choose a score slot."));
-    gtk_toggle_tool_button_set_active (button, FALSE);
+    gtk_toggle_button_set_active (button, FALSE);
     return;
   }
 
-  tmp->sel = gtk_toggle_tool_button_get_active (button);
+  tmp->sel = gtk_toggle_button_get_active (button);
 
   UpdateAllDicePixmaps ();
 
@@ -600,53 +607,74 @@ say (char *fmt, ...)
   g_vsnprintf (buf, 200, fmt, ap);
   va_end (ap);
 
-  gtk_header_bar_set_subtitle (GTK_HEADER_BAR (hbar), buf);
+  adw_window_title_set_subtitle (ADW_WINDOW_TITLE (window_title), buf);
 
 }
 
 
+static gchar *
+credit_section_title (const gchar *title)
+{
+  gchar *result = g_strstrip (g_strdup (_(title)));
+  gsize len = strlen (result);
+
+  /* the section titles used to end with a colon in the list of authors */
+  if (len > 0 && result[len - 1] == ':')
+    result[len - 1] = '\0';
+
+  return result;
+}
+
 static void
 about_cb (GSimpleAction * action, GVariant * parameter, gpointer data)
 {
-  const gchar *authors[] = {
-    N_("GNOME version (1998):"),
-    "Scott Heavner",
-    "",
-    N_("Console version (1992):"),
-    "Orest Zborowski",
-    "",
-    N_("Colors game and multi-level AI (2006):"),
-    "Geoff Buchan",
-    NULL
-  };
+  const gchar *gnome_authors[] = { "Scott Heavner", NULL };
+  const gchar *console_authors[] = { "Orest Zborowski", NULL };
+  const gchar *colors_authors[] = { "Geoff Buchan", NULL };
+  const gchar *port_authors[] = { "Sabri Ünal", NULL };
 
   const gchar *documenters[] = {
     "Scott D Heavner",
     "Callum McKenzie",
     NULL
   };
+  AdwDialog *about;
+  gchar *title;
 
-  gtk_show_about_dialog (GTK_WINDOW (window),
-			 "name", appName,
-			 "version", VERSION,
-			 "copyright", "Copyright © 1998–2008 "
-			 "Free Software Foundation, Inc.",
-			 "license-type", GTK_LICENSE_GPL_2_0,
-			 "comments", _("A variation on poker with "
-				       "dice and less money."),
-			 "authors", authors,
-			 "documenters", documenters,
-			 "translator-credits", _("translator-credits"),
-			 "logo-icon-name", "org.gnome.Tali",
-			 "website",
-			 "https://wiki.gnome.org/Apps/Tali",
-			 NULL);
+  about = adw_about_dialog_new ();
+  adw_about_dialog_set_application_name (ADW_ABOUT_DIALOG (about), _(appName));
+  adw_about_dialog_set_application_icon (ADW_ABOUT_DIALOG (about), APP_ID);
+  adw_about_dialog_set_developer_name (ADW_ABOUT_DIALOG (about), "Sabri Ünal");
+  adw_about_dialog_set_version (ADW_ABOUT_DIALOG (about), VERSION);
+  adw_about_dialog_set_copyright (ADW_ABOUT_DIALOG (about),
+                                  "Copyright © 1998–2008 Free Software Foundation, Inc.\n"
+                                  "Copyright © 2026 Sabri Ünal");
+  adw_about_dialog_set_license_type (ADW_ABOUT_DIALOG (about), GTK_LICENSE_GPL_2_0);
+  adw_about_dialog_set_comments (ADW_ABOUT_DIALOG (about),
+                                 _("A variation on poker with dice and less money."));
+  adw_about_dialog_set_website (ADW_ABOUT_DIALOG (about), PACKAGE_URL);
+  adw_about_dialog_set_issue_url (ADW_ABOUT_DIALOG (about), PACKAGE_URL "/issues");
+  adw_about_dialog_set_documenters (ADW_ABOUT_DIALOG (about), documenters);
+  adw_about_dialog_set_translator_credits (ADW_ABOUT_DIALOG (about), _("translator-credits"));
+
+  title = credit_section_title (N_("GNOME version (1998):"));
+  adw_about_dialog_add_credit_section (ADW_ABOUT_DIALOG (about), title, gnome_authors);
+  g_free (title);
+  title = credit_section_title (N_("Console version (1992):"));
+  adw_about_dialog_add_credit_section (ADW_ABOUT_DIALOG (about), title, console_authors);
+  g_free (title);
+  title = credit_section_title (N_("Colors game and multi-level AI (2006):"));
+  adw_about_dialog_add_credit_section (ADW_ABOUT_DIALOG (about), title, colors_authors);
+  g_free (title);
+  adw_about_dialog_add_credit_section (ADW_ABOUT_DIALOG (about), "GTK 4", port_authors);
+
+  adw_dialog_present (about, window);
 }
 
 void
 ShowHighScores (void)
 {
-  games_scores_context_run_dialog (highscores);
+  games_scores_context_present_dialog (highscores);
 }
 
 static void
@@ -661,46 +689,47 @@ undo_cb (GSimpleAction * action, GVariant * parameter, gpointer data)
   PreviousPlayer ();
 }
 
+static GdkTexture *
+load_die_texture (const char *name)
+{
+  GdkPixbuf *pixbuf;
+  GdkTexture *texture;
+  GBytes *bytes;
+  GError *error = NULL;
+  gchar *path;
+
+  /* rendered at twice the displayed size, to stay sharp on high
+   * resolution displays */
+  path = g_build_path ("/", RESOURCE_PATH, "dice", name, NULL);
+  pixbuf = gdk_pixbuf_new_from_resource_at_scale (path, 2 * DIE_SIZE, 2 * DIE_SIZE, TRUE, &error);
+  if (pixbuf == NULL) {
+    g_warning ("Loading dice image %s: %s", path, error->message);
+    g_clear_error (&error);
+    g_free (path);
+    return NULL;
+  }
+  g_free (path);
+
+  bytes = gdk_pixbuf_read_pixel_bytes (pixbuf);
+  texture = gdk_memory_texture_new (gdk_pixbuf_get_width (pixbuf),
+                                    gdk_pixbuf_get_height (pixbuf),
+                                    gdk_pixbuf_get_has_alpha (pixbuf) ? GDK_MEMORY_R8G8B8A8 : GDK_MEMORY_R8G8B8,
+                                    bytes,
+                                    gdk_pixbuf_get_rowstride (pixbuf));
+  g_bytes_unref (bytes);
+  g_object_unref (pixbuf);
+
+  return texture;
+}
+
 static void
 LoadDicePixmaps (void)
 {
-  int i, j;
-  char *path, *path_kismet;
-  GError *error = NULL;
+  int i;
 
   for (i = 0; i < NUMBER_OF_PIXMAPS; i++) {
-    /* This is not efficient, but it lets us load animated types,
-     * there is no way for us to copy a general GtkImage (the old 
-     * code had a way for static images). */
-    path = g_build_filename (DATA_DIRECTORY, dicefiles[i], NULL);
-    path_kismet = g_build_filename (DATA_DIRECTORY, kdicefiles[i], NULL);
-
-    if (g_file_test (path, G_FILE_TEST_EXISTS) && 
-          g_file_test (path_kismet, G_FILE_TEST_EXISTS)) {
-
-      for (j = 0; j < NUMBER_OF_DICE; j++) {
-        GdkPixbuf *pixbuf;
-
-        pixbuf = gdk_pixbuf_new_from_file_at_size (path, 60, 60, &error);
-        dicePixmaps[j][i][GAME_YAHTZEE] = gtk_image_new_from_pixbuf (pixbuf);
-        if (error) {
-          g_warning ("Loading dice image %s: %s", path, error->message);
-          g_clear_error (&error);
-        }
-        g_object_unref (pixbuf);
-
-        pixbuf = gdk_pixbuf_new_from_file_at_size (path_kismet, 60, 60, &error);
-        dicePixmaps[j][i][GAME_KISMET] = gtk_image_new_from_pixbuf (pixbuf);
-        if (error) {
-          g_warning ("Loading dice image %s: %s", path_kismet, error->message);
-          g_clear_error (&error);
-        }
-        g_object_unref (pixbuf);
-      }
-
-    } /* FIXME: What happens if the file isn't found. */
-    g_free (path);
-    g_free (path_kismet);
+    diceTextures[i][GAME_YAHTZEE] = load_die_texture (dicefiles[i]);
+    diceTextures[i][GAME_KISMET] = load_die_texture (kdicefiles[i]);
   }
 }
 
@@ -713,12 +742,10 @@ update_undo_sensitivity (void)
 static void
 help_cb (GSimpleAction * action, GVariant * parameter, gpointer data)
 {
-  GError *error = NULL;
+  GtkUriLauncher *launcher = gtk_uri_launcher_new ("help:claude-tali");
 
-  gtk_show_uri_on_window (GTK_WINDOW (window), "help:tali", gtk_get_current_event_time (), &error);
-  if (error)
-    g_warning ("Failed to show help: %s", error->message);
-  g_clear_error (&error);
+  gtk_uri_launcher_launch (launcher, GTK_WINDOW (window), NULL, NULL, NULL);
+  g_object_unref (launcher);
 }
 
 static const GActionEntry app_entries[] = {
@@ -736,156 +763,144 @@ static const GActionEntry app_entries[] = {
 static void
 GyahtzeeCreateMainWindow (GApplication *app, gpointer user_data)
 {
-  GtkWidget *hbox, *vbox;
-  GtkWidget *toolbar;
-  GtkWidget *tmp;
+  GtkWidget *hbox;
+  GtkWidget *toolbar_view;
+  GtkWidget *header_bar;
   GtkWidget *dicebox;
   GtkWidget *undo_button;
   GtkWidget *menu_button;
-  GtkWidget *icon;
+  GtkEventController *key_controller;
   GtkBuilder *builder;
   GMenuModel *appmenu;
-  int i, j;
+  int i;
 
-  window = gtk_application_window_new (application);
-  gtk_window_set_application (GTK_WINDOW (window), application);
+  gtk_window_set_default_icon_name (APP_ID);
+
+  window = adw_application_window_new (GTK_APPLICATION (application));
   gtk_window_set_title (GTK_WINDOW (window), _(appName));
-  gtk_window_set_hide_titlebar_when_maximized (GTK_WINDOW (window), FALSE);
-  gtk_window_set_icon_name (GTK_WINDOW (window), "org.gnome.Tali");
 
-  //games_conf_add_window (GTK_WINDOW (window), NULL);
+  g_settings_bind (settings, "window-width", window, "default-width", G_SETTINGS_BIND_DEFAULT);
+  g_settings_bind (settings, "window-height", window, "default-height", G_SETTINGS_BIND_DEFAULT);
+  g_settings_bind (settings, "window-is-maximized", window, "maximized", G_SETTINGS_BIND_DEFAULT);
 
-  g_signal_connect (GTK_WIDGET (window), "key_press_event",
-		    G_CALLBACK (key_press), NULL);
+  key_controller = gtk_event_controller_key_new ();
+  g_signal_connect (key_controller, "key-pressed", G_CALLBACK (key_press), NULL);
+  gtk_widget_add_controller (window, key_controller);
 
   g_action_map_add_action_entries (G_ACTION_MAP (application), app_entries, G_N_ELEMENTS (app_entries), application);
   const gchar *vaccels_help[] = {"F1", NULL};
-  const gchar *vaccels_new[] = {"<Primary>n", NULL};
-  const gchar *vaccels_roll[] = {"<Primary>r", NULL};
-  const gchar *vaccels_undo[] = {"<Primary>z", NULL};
-  const gchar *vaccels_quit[] = {"<Primary>q", NULL};
+  const gchar *vaccels_new[] = {"<Control>n", NULL};
+  const gchar *vaccels_roll[] = {"<Control>r", NULL};
+  const gchar *vaccels_undo[] = {"<Control>z", NULL};
+  const gchar *vaccels_quit[] = {"<Control>q", NULL};
 
-  gtk_application_set_accels_for_action (application, "app.help", vaccels_help);
-  gtk_application_set_accels_for_action (application, "app.new-game", vaccels_new);
-  gtk_application_set_accels_for_action (application, "app.roll", vaccels_roll);
-  gtk_application_set_accels_for_action (application, "app.undo", vaccels_undo);
-  gtk_application_set_accels_for_action (application, "app.quit", vaccels_quit);
+  gtk_application_set_accels_for_action (GTK_APPLICATION (application), "app.help", vaccels_help);
+  gtk_application_set_accels_for_action (GTK_APPLICATION (application), "app.new-game", vaccels_new);
+  gtk_application_set_accels_for_action (GTK_APPLICATION (application), "app.roll", vaccels_roll);
+  gtk_application_set_accels_for_action (GTK_APPLICATION (application), "app.undo", vaccels_undo);
+  gtk_application_set_accels_for_action (GTK_APPLICATION (application), "app.quit", vaccels_quit);
 
   scores_action = g_action_map_lookup_action (G_ACTION_MAP (application), "scores");
   undo_action   = g_action_map_lookup_action (G_ACTION_MAP (application), "undo");
   update_undo_sensitivity ();
 
         /*--- Headerbar ---*/
-  hbar = gtk_header_bar_new ();
-  gtk_header_bar_set_show_close_button (GTK_HEADER_BAR (hbar), TRUE);
-  gtk_header_bar_set_title (GTK_HEADER_BAR (hbar), _(appName));
-  gtk_widget_show (hbar);
-  gtk_window_set_titlebar (GTK_WINDOW (window), hbar);
+  toolbar_view = adw_toolbar_view_new ();
+  adw_application_window_set_content (ADW_APPLICATION_WINDOW (window), toolbar_view);
 
-  if (gtk_widget_get_default_direction () == GTK_TEXT_DIR_RTL)
-    undo_button = gtk_button_new_from_icon_name ("edit-undo-rtl-symbolic", GTK_ICON_SIZE_BUTTON);
-  else
-    undo_button = gtk_button_new_from_icon_name ("edit-undo-symbolic", GTK_ICON_SIZE_BUTTON);
-  gtk_widget_set_valign (undo_button, GTK_ALIGN_CENTER);
+  header_bar = adw_header_bar_new ();
+  window_title = adw_window_title_new (_(appName), NULL);
+  adw_header_bar_set_title_widget (ADW_HEADER_BAR (header_bar), window_title);
+  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar_view), header_bar);
+
+  undo_button = gtk_button_new_from_icon_name ("edit-undo-symbolic");
   gtk_actionable_set_action_name (GTK_ACTIONABLE (undo_button), "app.undo");
   gtk_widget_set_tooltip_text (undo_button, _("Undo your most recent move"));
-  gtk_widget_show (undo_button);
-  gtk_header_bar_pack_start (GTK_HEADER_BAR (hbar), undo_button);
+  adw_header_bar_pack_start (ADW_HEADER_BAR (header_bar), undo_button);
 
-  builder = gtk_builder_new_from_resource ("/org/gnome/Tali/ui/menus.ui");
+  builder = gtk_builder_new_from_resource (RESOURCE_PATH "/ui/menus.ui");
   appmenu = (GMenuModel *) gtk_builder_get_object (builder, "app-menu");
 
-  menu_button = gtk_menu_button_new();
-  icon = gtk_image_new_from_icon_name ("open-menu-symbolic", GTK_ICON_SIZE_BUTTON);
-  gtk_button_set_image (GTK_BUTTON (menu_button), icon);
+  menu_button = gtk_menu_button_new ();
+  gtk_menu_button_set_icon_name (GTK_MENU_BUTTON (menu_button), "open-menu-symbolic");
   gtk_menu_button_set_menu_model (GTK_MENU_BUTTON (menu_button), appmenu);
-  gtk_widget_show (menu_button);
-  gtk_header_bar_pack_end (GTK_HEADER_BAR (hbar), menu_button);
+  gtk_menu_button_set_primary (GTK_MENU_BUTTON (menu_button), TRUE);
+  gtk_widget_set_tooltip_text (menu_button, _("Main Menu"));
+  adw_header_bar_pack_end (ADW_HEADER_BAR (header_bar), menu_button);
+  g_object_unref (builder);
 
 	/*---- Content ----*/
 
-  hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 18);
+  gtk_widget_set_margin_top (hbox, 12);
+  gtk_widget_set_margin_bottom (hbox, 18);
+  gtk_widget_set_margin_start (hbox, 18);
+  gtk_widget_set_margin_end (hbox, 18);
+  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar_view), hbox);
 
-  gtk_container_add (GTK_CONTAINER (window), vbox);
-
-  gtk_box_pack_start (GTK_BOX (vbox), hbox, TRUE, TRUE, 0);
-
-  /* Retreive dice pixmaps from memory or files */
+  /* Retrieve dice images from the resources */
   LoadDicePixmaps ();
 
   /* Put all the dice in a vertical column */
-  dicebox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_box_pack_start (GTK_BOX (hbox), dicebox, FALSE, TRUE, 0);
-  gtk_widget_show (dicebox);
+  dicebox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  /* wide enough for both labels of the roll button, so that the
+   * score list does not move when the label changes */
+  gtk_widget_set_size_request (dicebox, 120, -1);
+  gtk_box_append (GTK_BOX (hbox), dicebox);
 
   rollLabel = gtk_label_new (NULL);
   gtk_label_set_use_markup (GTK_LABEL (rollLabel), TRUE);
-  gtk_widget_show (rollLabel);
-  gtk_box_pack_start (GTK_BOX (dicebox), rollLabel, FALSE, TRUE, 5);
-
-  mbutton = gtk_button_new_with_label (_("Roll!"));
-  gtk_box_pack_end (GTK_BOX (dicebox), mbutton, FALSE, FALSE, 5);
-  g_signal_connect (GTK_BUTTON (mbutton), "clicked",
-		    G_CALLBACK (roll_button_pressed_cb), NULL);
-  gtk_widget_show (GTK_WIDGET (mbutton));
-
-  toolbar = gtk_toolbar_new ();
-  gtk_orientable_set_orientation (GTK_ORIENTABLE (toolbar),
-			       GTK_ORIENTATION_VERTICAL);
-  gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
-  gtk_toolbar_set_show_arrow (GTK_TOOLBAR (toolbar), FALSE);
-  gtk_box_pack_end (GTK_BOX (dicebox), toolbar, TRUE, TRUE, 0);
+  gtk_box_append (GTK_BOX (dicebox), rollLabel);
 
   for (i = 0; i < NUMBER_OF_DICE; i++) {
-    tmp = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    diceImages[i] = gtk_image_new ();
+    gtk_image_set_pixel_size (GTK_IMAGE (diceImages[i]), DIE_SIZE);
 
-    for (j = 0; j < NUMBER_OF_PIXMAPS; j++) {
-      gtk_box_pack_start (GTK_BOX (tmp), dicePixmaps[i][j][GAME_YAHTZEE], FALSE, FALSE, 0);
-      gtk_box_pack_start (GTK_BOX (tmp), dicePixmaps[i][j][GAME_KISMET], FALSE, FALSE, 0);
-    }
-
-    diceBox[i] = gtk_toggle_tool_button_new ();
-    gtk_tool_button_set_icon_widget (GTK_TOOL_BUTTON (diceBox[i]), tmp);
-    g_signal_connect (GTK_TOOL_BUTTON (diceBox[i]), "clicked",
+    diceBox[i] = gtk_toggle_button_new ();
+    gtk_button_set_child (GTK_BUTTON (diceBox[i]), diceImages[i]);
+    gtk_widget_add_css_class (diceBox[i], "flat");
+    gtk_widget_add_css_class (diceBox[i], "die");
+    gtk_widget_set_halign (diceBox[i], GTK_ALIGN_CENTER);
+    g_signal_connect (diceBox[i], "toggled",
 		      G_CALLBACK (modify_dice), &DiceValues[i]);
 
-    gtk_toolbar_insert (GTK_TOOLBAR (toolbar),
-			GTK_TOOL_ITEM (diceBox[i]), -1);
-
-    gtk_widget_show (GTK_WIDGET (diceBox[i]));
-    gtk_widget_show (tmp);
-  /*gtk_widget_show (dicePixmaps[i][0][game_type]);*/
+    gtk_box_append (GTK_BOX (dicebox), diceBox[i]);
   }
-  gtk_widget_show (toolbar);
+
+  mbutton = gtk_button_new_with_label (_("Roll!"));
+  gtk_widget_add_css_class (mbutton, "suggested-action");
+  gtk_widget_add_css_class (mbutton, "pill");
+  gtk_widget_set_margin_top (mbutton, 6);
+  gtk_widget_set_valign (mbutton, GTK_ALIGN_END);
+  gtk_widget_set_vexpand (mbutton, TRUE);
+  g_signal_connect (mbutton, "clicked",
+		    G_CALLBACK (roll_button_pressed_cb), NULL);
+  gtk_box_append (GTK_BOX (dicebox), mbutton);
 
   /* Scores displayed in score list */
   ScoreList = create_score_list ();
-  gtk_box_pack_end (GTK_BOX (hbox), ScoreList, TRUE, TRUE, 0);
+  gtk_widget_set_hexpand (ScoreList, TRUE);
+  gtk_box_append (GTK_BOX (hbox), ScoreList);
   setup_score_list (ScoreList);
-  gtk_widget_show (ScoreList);
-
-  gtk_widget_show (hbox);
-  gtk_widget_show (vbox);
 }
 
 static void
 GyahtzeeActivateGame (GApplication *app, gpointer user_data)
 {
-  GamesScoresImporter *importer;
+  if (highscores == NULL) {
+    highscores = games_scores_context_new ("claude-tali",
+                                           _("Game Type:"),
+                                           GTK_WINDOW (window),
+                                           create_category_from_key, NULL,
+                                           GAMES_SCORES_STYLE_POINTS_GREATER_IS_BETTER,
+                                           APP_ID);
+  }
 
-  importer = GAMES_SCORES_IMPORTER (games_scores_directory_importer_new ());
-  highscores = games_scores_context_new_with_importer ("tali",
-                                                       _("Game Type:"),
-                                                       GTK_WINDOW (window),
-                                                       create_category_from_key, NULL,
-                                                       GAMES_SCORES_STYLE_POINTS_GREATER_IS_BETTER,
-                                                       importer);
-  g_object_unref (importer);
-
-  if (!gtk_widget_is_visible (window)) {
-    gtk_widget_show (window);
+  if (!gtk_widget_get_visible (window)) {
+    gtk_window_present (GTK_WINDOW (window));
     GyahtzeeNewGame ();
+  } else {
+    gtk_window_present (GTK_WINDOW (window));
   }
 }
 
@@ -904,7 +919,11 @@ main (int argc, char *argv[])
   bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
   textdomain (GETTEXT_PACKAGE);
 
-  application = gtk_application_new ("org.gnome.Tali", 0);
+  application = g_object_new (ADW_TYPE_APPLICATION,
+                              "application-id", APP_ID,
+                              "flags", G_APPLICATION_DEFAULT_FLAGS,
+                              "resource-base-path", RESOURCE_PATH,
+                              NULL);
   g_signal_connect (application, "startup", G_CALLBACK (GyahtzeeCreateMainWindow), NULL);
   g_signal_connect (application, "activate", G_CALLBACK (GyahtzeeActivateGame), NULL);
 
@@ -912,7 +931,6 @@ main (int argc, char *argv[])
   YahtzeeInit ();
 
   context = g_option_context_new (NULL);
-  g_option_context_add_group (context, gtk_get_option_group (TRUE));
   g_option_context_add_main_entries (context, yahtzee_options,
 				     GETTEXT_PACKAGE);
   retval = g_option_context_parse (context, &argc, &argv, &error);
@@ -923,7 +941,7 @@ main (int argc, char *argv[])
     exit (1);
   }
 
-  settings = g_settings_new ("org.gnome.Tali");
+  settings = g_settings_new (APP_ID);
 
   g_set_application_name (_(appName));
 
@@ -965,8 +983,6 @@ main (int argc, char *argv[])
       printf ("Computer average: %.2f for %d trials\n", sum_scores / test_computer_play, NUM_TRIALS);
       exit (0);
   }
-
-  gtk_window_set_default_icon_name ("org.gnome.Tali");
 
   if (NumberOfComputers == 0)	/* Not set on the command-line. */
     NumberOfComputers = g_settings_get_int (settings, "number-of-computer-opponents");
@@ -1028,7 +1044,8 @@ main (int argc, char *argv[])
     g_strfreev (player_names);
   }
 
-  g_application_run (G_APPLICATION (application), argc, argv);
+  retval = g_application_run (G_APPLICATION (application), argc, argv);
+  g_object_unref (application);
 
-  exit (0);
+  return retval;
 }

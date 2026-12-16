@@ -1,0 +1,21 @@
+.score-list row {
+  padding: 3px 12px;
+  min-height: 0;
+}
+
+.score-list row.total {
+  font-weight: bold;
+}
+
+.score-list row.spacer {
+  padding: 0;
+  min-height: 6px;
+}
+
+.score-header {
+  padding: 0 13px;
+}
+
+.die {
+  padding: 4px;
+}
