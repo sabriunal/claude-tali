@@ -8,7 +8,6 @@
 
 ---
 
-
 An unofficial GTK 4 and libadwaita port of GNOME Tali, a poker-style dice
 game. Throw the dice three times, holding back the ones you like, to make
 the best possible hand. A variant with colored dice is also available.
