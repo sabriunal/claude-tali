@@ -1,5 +1,14 @@
 # Tali (GTK 4)
 
+**WARNING: Do not publish!**
+
+> This is 100% (Claude Code) port of GNOME Tali. Not intended to be published on any software store. 
+
+![Screenshot](https://raw.githubusercontent.com/sabriunal/claude-SwellFoop/e219f39bcd363e139e0b01a476525ecbeed4087c/data/screenshot.png)
+
+---
+
+
 An unofficial GTK 4 and libadwaita port of GNOME Tali, a poker-style dice
 game. Throw the dice three times, holding back the ones you like, to make
 the best possible hand. A variant with colored dice is also available.
